@@ -1,5 +1,5 @@
 --[[
-	🎄 ChristmasLobby.lua — Versão de Natal do lobby (Forsaken)
+	🎄 ChristmasLobby.lua v2 — Versão de Natal do lobby (Forsaken)
 
 	COMO USAR (escolha UMA das formas):
 	  A) Studio, modo Edit: View > Command Bar, cole o script INTEIRO e dê Enter.
@@ -10,12 +10,15 @@
 	Rodar de novo apaga a decoração antiga (Map.Lobby.ChristmasDecor) e refaz tudo.
 
 	O que cria:
-	  - Árvore de Natal gigante (tiers, enfeites, luzes piscando, fio dourado, estrela)
+	  - Árvore de Natal gigante (galhos caídos com neve, enfeites, luzes piscando, fio dourado, estrela)
 	  - Presentes embaixo da árvore
 	  - Guirlandas com luzinhas nas duas paredes compridas do hall
 	  - Coroas de Natal nas paredes
 	  - Bengalas doces, bonecos de neve perto do spawn
 	  - Faixa "FELIZ NATAL!", neve caindo e brilho (bloom) no Lighting
+	  - Lareira com fogo e meias, casinha de biscoito, 2 quebra-nozes
+	  - Chapéu de Papai Noel nos NPCs e nos jogadores
+	  - Música de Natal (se você colocar o ID em CONFIG.MusicId)
 
 	Tudo é ajustável na tabela CONFIG logo abaixo.
 ]]
@@ -44,6 +47,13 @@ local CONFIG = {
 	Snowmen = true,
 	Banner = true,
 	BannerText = "FELIZ NATAL!",
+	Fireplace = true, -- lareira com meias e fogo
+	GingerbreadHouse = true, -- casinha de biscoito
+	Nutcrackers = true, -- 2 quebra-nozes ao lado da árvore
+	NpcHats = true, -- chapéu de Papai Noel nos NPCs do lobby
+	PlayerHats = true, -- chapéu de Papai Noel nos jogadores (só funciona rodando em jogo)
+	MusicId = nil, -- ex: "rbxassetid://123456789" (cole o ID de uma música de Natal)
+	MusicVolume = 0.4,
 	Snow = true, -- neve caindo dentro do hall
 	LightBlink = true, -- luzes piscando
 	ChangeLighting = true, -- adiciona Bloom + leve correção de cor quente
@@ -232,6 +242,13 @@ local function isReserved(x, z, r)
 	return false
 end
 
+-- Ângulo (yaw) para o "rosto" (-Z local) de um modelo olhar para um ponto
+local function faceYaw(from, to)
+	return math.atan2(-(to.X - from.X), -(to.Z - from.Z))
+end
+
+local report = {}
+
 -- Procura o ponto mais livre do hall (menos objetos no caminho, mais perto do anchor)
 local function findSpot(w, d, h, anchor)
 	local best, bestN, bestScore
@@ -296,19 +313,41 @@ local function buildTree(parent, center, S)
 	})
 	model.PrimaryPart = trunk
 
-	-- tiers de folhas
-	local tiers = {}
-	for i = 1, NT do
-		local frac = (i - 1) / (NT - 1)
-		local r = R * (1 - 0.86 * frac)
-		local cy = center.Y + trunkH + (i - 0.5) * step
-		tiers[i] = { r = r, cy = cy }
+	-- saia da árvore (tapete vermelho com borda branca)
+	deco(model, {
+		Name = "SkirtWhite",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.3, R * 2.5, R * 2.5),
+		CFrame = CFrame.new(center.X, center.Y + 0.15, center.Z) * CFrame.Angles(0, 0, math.pi / 2),
+		Color = WHITE,
+		Material = Enum.Material.Fabric,
+	})
+	deco(model, {
+		Name = "SkirtRed",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.3, R * 2.1, R * 2.1),
+		CFrame = CFrame.new(center.X, center.Y + 0.3, center.Z) * CFrame.Angles(0, 0, math.pi / 2),
+		Color = RED,
+		Material = Enum.Material.Fabric,
+	})
+
+	-- núcleo em cone liso (22 discos finos)
+	local baseY = center.Y + trunkH
+	local function coreRadius(y)
+		local f = math.clamp((y - baseY) / foliageH, 0, 1)
+		return R * 0.78 * (1 - f) + 0.6
+	end
+	local CORE = 22
+	for j = 1, CORE do
+		local f = (j - 0.5) / CORE
+		local cy = baseY + f * foliageH
+		local r = coreRadius(cy)
 		deco(model, {
-			Name = "Tier" .. i,
+			Name = "Core" .. j,
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(thick, r * 2, r * 2),
+			Size = Vector3.new(foliageH / CORE * 1.8, r * 2, r * 2),
 			CFrame = CFrame.new(center.X, cy, center.Z) * CFrame.Angles(0, 0, math.pi / 2),
-			Color = (i % 2 == 0) and LIGHT_GREEN or DARK_GREEN,
+			Color = (j % 2 == 0) and Color3.fromRGB(16, 88, 36) or DARK_GREEN,
 			Material = Enum.Material.Grass,
 		})
 	end
@@ -320,44 +359,59 @@ local function buildTree(parent, center, S)
 	lights.Name = "Lights"
 	lights.Parent = model
 
-	for i, t in ipairs(tiers) do
-		-- bolas penduradas na borda de baixo
-		local count = math.floor(t.r * 1.1) + 3
-		for _ = 1, count do
-			local a = rng:NextNumber(0, math.pi * 2)
-			local d = rng:NextNumber(1.5, 2.3) * S
-			local col = pick(ORNAMENT_COLORS)
-			local o = ball(
-				ornaments,
-				"Ornament",
-				Vector3.new(center.X + math.cos(a) * t.r * 0.97, t.cy - thick / 2 + 0.2, center.Z + math.sin(a) * t.r * 0.97),
-				d,
-				col
-			)
-			o.Reflectance = 0.25
-			if rng:NextInteger(1, 6) == 1 then
-				o.Material = Enum.Material.Neon
+	-- anéis de galhos caídos, com neve, bolas e luzinhas
+	local droop = math.rad(24)
+	local lightN = 0
+	for i = 1, NT do
+		local frac = (i - 1) / (NT - 1)
+		local rOut = R * (1 - 0.86 * frac) + 0.8
+		local cy = baseY + (i - 0.5) * step
+		local r0 = coreRadius(cy) * 0.6
+		local len = math.max(2, rOut - r0 + 0.6)
+		local K = math.clamp(math.floor(rOut * 1.6) + 6, 6, 18)
+		local width = math.max(1.4, 2 * math.pi * rOut / K * 1.15)
+		for k = 1, K do
+			local a = (k / K) * math.pi * 2 + (i % 2) * (math.pi / K)
+			local ring = CFrame.new(center.X, cy, center.Z) * CFrame.Angles(0, -a, 0) * CFrame.new(r0, 0, 0)
+			local tilted = ring * CFrame.Angles(0, 0, -droop)
+			deco(model, {
+				Name = "Branch",
+				Size = Vector3.new(len, 0.55, width),
+				CFrame = tilted * CFrame.new(len / 2, 0, 0),
+				Color = ((i + k) % 2 == 0) and LIGHT_GREEN or DARK_GREEN,
+				Material = Enum.Material.Grass,
+			})
+			if rng:NextInteger(1, 3) == 1 then
+				deco(model, {
+					Name = "SnowDust",
+					Size = Vector3.new(len * 0.6, 0.25, width * 0.7),
+					CFrame = tilted * CFrame.new(len * 0.62, 0.38, 0),
+					Color = WHITE,
+					Material = Enum.Material.Snow,
+				})
 			end
-		end
-		-- luzinhas na borda de cima
-		for k = 1, 6 do
-			local a = (k / 6) * math.pi * 2 + rng:NextNumber(-0.3, 0.3)
-			addLight(
-				lights,
-				Vector3.new(center.X + math.cos(a) * t.r * 0.94, t.cy + thick / 2 - 0.4, center.Z + math.sin(a) * t.r * 0.94),
-				(k == 1 and i % 2 == 0)
-			)
+			if rng:NextInteger(1, 2) == 1 then
+				local d = rng:NextNumber(1.5, 2.3) * S
+				local o = ball(ornaments, "Ornament", (tilted * CFrame.new(len * 0.92, -0.5 - d / 2, 0)).Position, d, pick(ORNAMENT_COLORS))
+				o.Reflectance = 0.25
+				if rng:NextInteger(1, 6) == 1 then
+					o.Material = Enum.Material.Neon
+				end
+			end
+			if rng:NextInteger(1, 3) == 1 then
+				lightN = lightN + 1
+				addLight(lights, (tilted * CFrame.new(len * 0.8, 0.55, 0)).Position, lightN % 5 == 0)
+			end
 		end
 	end
 
 	-- fio dourado em espiral
-	local beads = 90
+	local beads = 110
 	for k = 0, beads do
-		local frac = k / beads
-		local y = center.Y + trunkH + frac * foliageH * 0.95
-		local idx = math.min(NT, math.floor(frac * NT) + 1)
-		local rad = tiers[idx].r + 0.5
-		local a = frac * 4.5 * math.pi * 2
+		local f = k / beads
+		local y = baseY + f * foliageH * 0.95
+		local rad = R * 0.95 * (1 - f) + 1.4
+		local a = f * 5 * math.pi * 2
 		local b = ball(
 			ornaments,
 			"Tinsel",
@@ -509,7 +563,8 @@ end
 ----------------------------------------------------------------------
 -- COROAS DE NATAL NAS PAREDES
 ----------------------------------------------------------------------
-local function buildWreath(parent, pos)
+local function buildWreath(parent, pos, sg)
+	-- sg = +1 se o lado do hall é +Z, -1 se é -Z
 	local m = Instance.new("Model")
 	m.Name = "Wreath"
 	for i = 1, 14 do
@@ -525,16 +580,16 @@ local function buildWreath(parent, pos)
 	end
 	for i = 1, 5 do
 		local a = rng:NextNumber(0, math.pi * 2)
-		ball(m, "Berry", pos + Vector3.new(math.cos(a) * 3.2, math.sin(a) * 3.2, -0.6), 0.7, RED)
+		ball(m, "Berry", pos + Vector3.new(math.cos(a) * 3.2, math.sin(a) * 3.2, sg * 0.6), 0.7, RED)
 	end
 	-- laço embaixo
-	ball(m, "Bow", pos + Vector3.new(-0.9, -3.3, -0.5), 1.6, RED)
-	ball(m, "Bow", pos + Vector3.new(0.9, -3.3, -0.5), 1.6, RED)
-	ball(m, "BowCenter", pos + Vector3.new(0, -3.3, -0.7), 1.1, GOLD, Enum.Material.Metal)
+	ball(m, "Bow", pos + Vector3.new(-0.9, -3.3, sg * 0.5), 1.6, RED)
+	ball(m, "Bow", pos + Vector3.new(0.9, -3.3, sg * 0.5), 1.6, RED)
+	ball(m, "BowCenter", pos + Vector3.new(0, -3.3, sg * 0.7), 1.1, GOLD, Enum.Material.Metal)
 	-- luzinhas
 	for i = 1, 5 do
 		local a = (i / 5) * math.pi * 2
-		addLight(m, pos + Vector3.new(math.cos(a) * 3.2, math.sin(a) * 3.2, -1.0), false)
+		addLight(m, pos + Vector3.new(math.cos(a) * 3.2, math.sin(a) * 3.2, sg * 1.0), false)
 	end
 	m.Parent = parent
 end
@@ -542,11 +597,15 @@ end
 local function buildWreaths(parent)
 	local y = H.FloorY + 14
 	local x = H.CenterX - H.HalfX + 14
+	local sides = {
+		{ z = H.CenterZ - H.HalfZ + 1.8, sg = 1 },
+		{ z = H.CenterZ + H.HalfZ - 1.8, sg = -1 },
+	}
 	while x <= H.CenterX + H.HalfX - 14 do
-		for _, z in ipairs({ H.CenterZ - H.HalfZ + 1.8, H.CenterZ + H.HalfZ - 1.8 }) do
-			local pos = Vector3.new(x, y, z)
-			if countBlockers(CFrame.new(pos), Vector3.new(7.5, 8.5, 2.6)) == 0 then
-				buildWreath(parent, pos)
+		for _, w in ipairs(sides) do
+			local pos = Vector3.new(x, y, w.z)
+			if not isReserved(pos.X, pos.Z, 4) and countBlockers(CFrame.new(pos), Vector3.new(7.5, 8.5, 2.6)) == 0 then
+				buildWreath(parent, pos, w.sg)
 			end
 		end
 		x = x + 18
@@ -676,12 +735,12 @@ local function snowman(parent, pos, yaw)
 	m.Parent = parent
 end
 
-local function buildSnowmen(parent)
+local function buildSnowmen(parent, lookAt)
 	local anchor = Vector2.new(spawnPos.X, spawnPos.Z)
 	for i = 1, 2 do
 		local spot, n = findSpot(6, 6, 11, anchor)
 		if spot and n == 0 then
-			snowman(parent, spot, rng:NextNumber(-0.6, 0.6) + (i == 1 and math.pi / 2 or -math.pi / 2))
+			snowman(parent, spot, faceYaw(spot, lookAt) + rng:NextNumber(-0.4, 0.4))
 			reserve(spot.X, spot.Z, 4)
 		end
 	end
@@ -695,7 +754,7 @@ local function buildBanner(parent)
 	local y = H.FloorY + 22
 	for _, off in ipairs({ 0, -20, 20, -40, 40 }) do
 		local pos = Vector3.new(H.CenterX + off, y, z)
-		if countBlockers(CFrame.new(pos), Vector3.new(24, 5, 2.4)) == 0 then
+		if not isReserved(pos.X, pos.Z, 11) and countBlockers(CFrame.new(pos), Vector3.new(24, 5, 2.4)) == 0 then
 			local board = deco(parent, {
 				Name = "Banner",
 				Size = Vector3.new(22, 4, 0.6),
@@ -725,6 +784,401 @@ local function buildBanner(parent)
 			end
 			return
 		end
+	end
+end
+
+----------------------------------------------------------------------
+-- CASINHA DE BISCOITO (GINGERBREAD)
+----------------------------------------------------------------------
+local function gingerbreadHouse(parent, pos, yaw)
+	local m = Instance.new("Model")
+	m.Name = "GingerbreadHouse"
+	local base = CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
+	local BISCUIT = Color3.fromRGB(176, 108, 50)
+	local DARKB = Color3.fromRGB(110, 62, 30)
+	local wallH = 7
+
+	local function part(name, size, cf, color, material, solid, shape)
+		local props = { Name = name, Size = size, CFrame = cf, Color = color, Material = material or Enum.Material.SmoothPlastic }
+		if shape then
+			props.Shape = shape
+		end
+		if solid then
+			return mk(m, props)
+		end
+		return deco(m, props)
+	end
+
+	-- base de neve e paredes
+	part("SnowBase", Vector3.new(11.6, 0.8, 11.6), base * CFrame.new(0, 0.4, 0), WHITE, Enum.Material.Snow, false)
+	part("Walls", Vector3.new(10, wallH, 10), base * CFrame.new(0, wallH / 2, 0), BISCUIT, nil, true)
+
+	-- empenas (triângulo em degraus) para fechar a frente e o fundo
+	for k = 1, 4 do
+		local w = 10 * (1 - (k - 0.5) / 4) * 0.9
+		part("Gable", Vector3.new(w, 1, 10), base * CFrame.new(0, wallH + k - 0.5, 0), BISCUIT, nil, false)
+	end
+
+	-- telhado
+	local rise, half = 4, 5
+	local theta = math.atan(rise / half)
+	local slabLen = math.sqrt(rise * rise + half * half) + 1.2
+	for _, side in ipairs({ -1, 1 }) do
+		local slab = base * CFrame.new(side * half / 2, wallH + rise / 2 + 0.4, 0) * CFrame.Angles(0, 0, -side * theta)
+		part("Roof", Vector3.new(slabLen, 0.7, 12.6), slab, DARKB, nil, false)
+		part("RoofSnow", Vector3.new(slabLen * 0.82, 0.35, 11.6), slab * CFrame.new(0, 0.5, 0), WHITE, Enum.Material.Snow, false)
+		-- glacê pingando no beiral
+		part("Icing", Vector3.new(0.5, 0.5, 12.6), slab * CFrame.new(side * (slabLen / 2 - 0.25), 0.1, 0), WHITE, nil, false)
+		for z = -6, 6, 1.5 do
+			ball(m, "Drip", (slab * CFrame.new(side * (slabLen / 2 - 0.2), -0.45, z)).Position, 0.9, WHITE)
+		end
+		-- balas de goma no telhado
+		for _ = 1, 12 do
+			local u = rng:NextNumber(-slabLen * 0.33, slabLen * 0.33)
+			local v = rng:NextNumber(-5, 5)
+			local col = (rng:NextInteger(1, 4) == 1) and WHITE or pick(ORNAMENT_COLORS)
+			ball(m, "Gumdrop", (slab * CFrame.new(u, 0.95, v)).Position, 0.8, col)
+		end
+	end
+
+	-- porta
+	part("DoorFrame", Vector3.new(3.4, 4.9, 0.2), base * CFrame.new(0, 2.45, -5.05), WHITE, nil, false)
+	part("Door", Vector3.new(2.6, 4.4, 0.3), base * CFrame.new(0, 2.2, -5.2), DARKB, Enum.Material.Wood, false)
+	ball(m, "Knob", (base * CFrame.new(0.8, 2.2, -5.45)).Position, 0.4, GOLD, Enum.Material.Metal)
+
+	-- janelas acesas
+	for _, sx in ipairs({ -3.3, 3.3 }) do
+		part("WindowFrame", Vector3.new(2.8, 2.8, 0.2), base * CFrame.new(sx, 4.2, -5.05), WHITE, nil, false)
+		local glass = part("Window", Vector3.new(2.2, 2.2, 0.2), base * CFrame.new(sx, 4.2, -5.2), Color3.fromRGB(255, 210, 120), Enum.Material.Neon, false)
+		part("BarH", Vector3.new(2.4, 0.25, 0.2), base * CFrame.new(sx, 4.2, -5.32), WHITE, nil, false)
+		part("BarV", Vector3.new(0.25, 2.4, 0.2), base * CFrame.new(sx, 4.2, -5.32), WHITE, nil, false)
+		local l = Instance.new("PointLight")
+		l.Color = Color3.fromRGB(255, 200, 110)
+		l.Range = 16
+		l.Brightness = 1.5
+		l.Shadows = false
+		l.Parent = glass
+	end
+
+	-- chaminé com fumaça
+	local chimney = part("Chimney", Vector3.new(1.8, 3.8, 1.8), base * CFrame.new(2.4, 10.4, 2.5), Color3.fromRGB(150, 65, 48), Enum.Material.Brick, false)
+	part("ChimneySnow", Vector3.new(2.2, 0.4, 2.2), base * CFrame.new(2.4, 12.5, 2.5), WHITE, Enum.Material.Snow, false)
+	local smoke = Instance.new("ParticleEmitter")
+	smoke.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	smoke.Color = ColorSequence.new(Color3.fromRGB(200, 200, 205))
+	smoke.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 3.5) })
+	smoke.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.5), NumberSequenceKeypoint.new(1, 1) })
+	smoke.Lifetime = NumberRange.new(3, 4)
+	smoke.Rate = 5
+	smoke.Speed = NumberRange.new(2, 3)
+	smoke.EmissionDirection = Enum.NormalId.Top
+	smoke.Parent = chimney
+
+	-- bengalas nos cantos da frente
+	for _, sx in ipairs({ -6.3, 6.3 }) do
+		candyCane(m, (base * CFrame.new(sx, 0, -6.3)).Position, yaw, 5)
+	end
+	m.Parent = parent
+end
+
+local function buildHouse(parent)
+	local spot, n = findSpot(14, 14, 13, Vector2.new(H.CenterX - 40, H.CenterZ))
+	if spot and n == 0 then
+		gingerbreadHouse(parent, spot, faceYaw(spot, Vector3.new(H.CenterX, 0, H.CenterZ)))
+		reserve(spot.X, spot.Z, 9)
+	else
+		table.insert(report, "Sem espaço livre para a casinha de biscoito (ela foi pulada).")
+	end
+end
+
+----------------------------------------------------------------------
+-- LAREIRA COM MEIAS
+----------------------------------------------------------------------
+local function placeFireplace(parent, x, wallZ, sg)
+	local m = Instance.new("Model")
+	m.Name = "Fireplace"
+	local base = CFrame.new(x, H.FloorY, wallZ) * (sg == 1 and CFrame.new() or CFrame.Angles(0, math.pi, 0))
+	local BRICK = Color3.fromRGB(150, 65, 48)
+	local WOOD = Color3.fromRGB(80, 50, 30)
+
+	local function part(name, size, off, color, material, solid, rot, shape)
+		local props = {
+			Name = name,
+			Size = size,
+			CFrame = base * CFrame.new(off) * (rot or CFrame.new()),
+			Color = color,
+			Material = material or Enum.Material.SmoothPlastic,
+		}
+		if shape then
+			props.Shape = shape
+		end
+		if solid then
+			return mk(m, props)
+		end
+		return deco(m, props)
+	end
+	local function at(px, py, pz)
+		return (base * CFrame.new(px, py, pz)).Position
+	end
+
+	part("Hearth", Vector3.new(14, 0.6, 5.2), Vector3.new(0, 0.3, 2.6), Color3.fromRGB(90, 90, 96), Enum.Material.Slate, true)
+	part("Body", Vector3.new(12, 9, 3.4), Vector3.new(0, 4.5, 1.7), BRICK, Enum.Material.Brick, true)
+	part("Breast", Vector3.new(8, 9, 2), Vector3.new(0, 14, 1.0), BRICK, Enum.Material.Brick, true)
+	part("Firebox", Vector3.new(6, 5, 0.3), Vector3.new(0, 3.1, 3.5), Color3.fromRGB(12, 10, 10), nil, false)
+	part("Lintel", Vector3.new(7.6, 0.8, 0.5), Vector3.new(0, 5.9, 3.55), Color3.fromRGB(190, 190, 195), Enum.Material.Slate, false)
+	for _, sx in ipairs({ -3.4, 3.4 }) do
+		part("Jamb", Vector3.new(0.8, 5.6, 0.5), Vector3.new(sx, 3.1, 3.55), Color3.fromRGB(190, 190, 195), Enum.Material.Slate, false)
+	end
+
+	-- toras e fogo
+	part("Log", Vector3.new(4.6, 0.9, 0.9), Vector3.new(0, 1.05, 3.9), BROWN, Enum.Material.Wood, false, nil, Enum.PartType.Cylinder)
+	part("Log", Vector3.new(3, 0.9, 0.9), Vector3.new(0, 1.9, 3.9), BROWN, Enum.Material.Wood, false, CFrame.Angles(0, math.pi / 2, 0), Enum.PartType.Cylinder)
+	local flame = part("FireSource", Vector3.new(2, 0.5, 1), Vector3.new(0, 1.7, 3.9), WHITE, nil, false)
+	flame.Transparency = 1
+	local fire = Instance.new("Fire")
+	fire.Size = 6
+	fire.Heat = 8
+	fire.Color = Color3.fromRGB(255, 150, 40)
+	fire.SecondaryColor = Color3.fromRGB(220, 40, 20)
+	fire.Parent = flame
+	local glow = Instance.new("PointLight")
+	glow.Color = Color3.fromRGB(255, 150, 60)
+	glow.Range = 30
+	glow.Brightness = 2.5
+	glow.Shadows = false
+	glow.Parent = flame
+
+	-- prateleira e enfeites
+	part("Mantel", Vector3.new(14.4, 0.9, 4.8), Vector3.new(0, 9.45, 2.4), WOOD, Enum.Material.Wood, true)
+	part("MantelGarland", Vector3.new(13.6, 0.7, 1.0), Vector3.new(0, 10.25, 2.8), LIGHT_GREEN, Enum.Material.Grass, false)
+	for lx = -6, 6, 1.5 do
+		addLight(m, at(lx, 10.7, 3.0), false)
+	end
+	for _, cx in ipairs({ -6.3, 6.3 }) do
+		part("Candle", Vector3.new(1.8, 0.7, 0.7), Vector3.new(cx, 10.9, 1.6), WHITE, nil, false, CFrame.Angles(0, 0, math.pi / 2), Enum.PartType.Cylinder)
+		local fl = ball(m, "Flame", at(cx, 11.95, 1.6), 0.45, Color3.fromRGB(255, 180, 60), Enum.Material.Neon)
+		local cl = Instance.new("PointLight")
+		cl.Color = Color3.fromRGB(255, 180, 90)
+		cl.Range = 12
+		cl.Brightness = 1
+		cl.Shadows = false
+		cl.Parent = fl
+	end
+
+	-- meias penduradas
+	local sockColors = { RED, Color3.fromRGB(30, 130, 70), RED, Color3.fromRGB(30, 130, 70) }
+	for i, sx in ipairs({ -4.5, -1.5, 1.5, 4.5 }) do
+		local c = sockColors[i]
+		part("Stocking", Vector3.new(1.2, 2.6, 0.7), Vector3.new(sx, 7.7, 5.15), c, Enum.Material.Fabric, false)
+		part("StockingFoot", Vector3.new(1.9, 0.9, 0.7), Vector3.new(sx + 0.4, 6.55, 5.15), c, Enum.Material.Fabric, false)
+		part("StockingCuff", Vector3.new(1.5, 0.6, 0.8), Vector3.new(sx, 8.85, 5.15), WHITE, Enum.Material.Fabric, false)
+	end
+
+	m.Parent = parent
+	-- coroa em cima da lareira
+	buildWreath(parent, Vector3.new(x, H.FloorY + 14.2, wallZ + sg * 3.0), sg)
+end
+
+local function buildFireplace(parent)
+	local walls = {
+		{ z = H.CenterZ - H.HalfZ, sg = 1 },
+		{ z = H.CenterZ + H.HalfZ, sg = -1 },
+	}
+	for _, dx in ipairs({ 0, -22, 22, -40, 40, -50, 50 }) do
+		for _, w in ipairs(walls) do
+			local x = H.CenterX + dx
+			local cz = w.z + w.sg * 3.2
+			if not isReserved(x, cz, 7) and countBlockers(CFrame.new(x, H.FloorY + 9.5, cz), Vector3.new(14.5, 18, 6.4)) == 0 then
+				placeFireplace(parent, x, w.z, w.sg)
+				reserve(x, cz, 8)
+				return
+			end
+		end
+	end
+	table.insert(report, "Sem parede livre para a lareira (ela foi pulada).")
+end
+
+----------------------------------------------------------------------
+-- QUEBRA-NOZES
+----------------------------------------------------------------------
+local function nutcracker(parent, pos, yaw)
+	local m = Instance.new("Model")
+	m.Name = "Nutcracker"
+	local base = CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
+	local SKIN = Color3.fromRGB(240, 200, 165)
+	local BLACK = Color3.fromRGB(18, 18, 20)
+	local BLUE = Color3.fromRGB(25, 45, 110)
+
+	local function part(name, size, off, color, shape, rot, material)
+		local props = {
+			Name = name,
+			Size = size,
+			CFrame = base * CFrame.new(off) * (rot or CFrame.new()),
+			Color = color,
+			Material = material or Enum.Material.SmoothPlastic,
+		}
+		if shape then
+			props.Shape = shape
+		end
+		return deco(m, props)
+	end
+
+	part("Plinth", Vector3.new(4.6, 0.8, 4.6), Vector3.new(0, 0.4, 0), Color3.fromRGB(60, 40, 25), nil, nil, Enum.Material.Wood)
+	for _, sx in ipairs({ -0.8, 0.8 }) do
+		part("Leg", Vector3.new(1.4, 3.4, 1.5), Vector3.new(sx, 2.5, 0), BLUE)
+		part("Boot", Vector3.new(1.5, 0.9, 2.0), Vector3.new(sx, 1.25, -0.2), BLACK)
+	end
+	part("Body", Vector3.new(3.4, 4.2, 2.2), Vector3.new(0, 6.3, 0), RED, nil, nil, Enum.Material.Fabric)
+	part("Belt", Vector3.new(3.5, 0.6, 2.3), Vector3.new(0, 4.5, 0), BLACK)
+	part("Buckle", Vector3.new(0.9, 0.6, 0.2), Vector3.new(0, 4.5, -1.2), GOLD, nil, nil, Enum.Material.Metal)
+	for _, sx in ipairs({ -0.95, 0.95 }) do
+		part("Trim", Vector3.new(0.4, 3.4, 0.2), Vector3.new(sx, 6.6, -1.15), GOLD, nil, nil, Enum.Material.Metal)
+	end
+	for i = 1, 3 do
+		ball(m, "Button", (base * CFrame.new(0, 5.2 + i * 0.7, -1.25)).Position, 0.45, GOLD, Enum.Material.Metal)
+	end
+	for _, sx in ipairs({ -2.3, 2.3 }) do
+		part("Arm", Vector3.new(1.0, 3.6, 1.1), Vector3.new(sx, 6.5, 0), RED, nil, nil, Enum.Material.Fabric)
+		ball(m, "Hand", (base * CFrame.new(sx, 4.5, 0)).Position, 1.1, WHITE)
+		part("Epaulet", Vector3.new(1.3, 0.35, 1.5), Vector3.new(sx, 8.5, 0), GOLD, nil, nil, Enum.Material.Metal)
+	end
+	-- cabeça
+	part("Head", Vector3.new(2.6, 2.6, 2.4), Vector3.new(0, 9.9, 0), SKIN)
+	part("Nose", Vector3.new(0.5, 0.5, 0.4), Vector3.new(0, 9.8, -1.3), Color3.fromRGB(220, 160, 130))
+	for _, sx in ipairs({ -0.6, 0.6 }) do
+		part("Eye", Vector3.new(0.4, 0.4, 0.2), Vector3.new(sx, 10.4, -1.22), BLACK)
+	end
+	part("Mouth", Vector3.new(2.0, 0.55, 0.25), Vector3.new(0, 9.1, -1.22), Color3.fromRGB(60, 20, 20))
+	part("Beard", Vector3.new(2.5, 1.1, 0.5), Vector3.new(0, 8.5, -1.05), WHITE, nil, nil, Enum.Material.Fabric)
+	-- chapéu alto
+	part("Hat", Vector3.new(2.8, 3.0, 3.0), Vector3.new(0, 12.6, 0), BLACK, Enum.PartType.Cylinder, CFrame.Angles(0, 0, math.pi / 2))
+	part("HatBand", Vector3.new(0.5, 3.15, 3.15), Vector3.new(0, 11.5, 0), GOLD, Enum.PartType.Cylinder, CFrame.Angles(0, 0, math.pi / 2), Enum.Material.Metal)
+	ball(m, "Plume", (base * CFrame.new(0, 14.4, 0)).Position, 1.0, WHITE)
+	-- bastão
+	part("Staff", Vector3.new(0.35, 9, 0.35), Vector3.new(3.1, 5, -0.7), Color3.fromRGB(110, 70, 40), nil, nil, Enum.Material.Wood)
+	ball(m, "StaffTip", (base * CFrame.new(3.1, 9.7, -0.7)).Position, 0.9, GOLD, Enum.Material.Metal)
+	m.Parent = parent
+end
+
+local function buildNutcrackers(parent, treeCenter, R)
+	for _, side in ipairs({ -1, 1 }) do
+		local anchor = Vector2.new(treeCenter.X + side * (R + 13), treeCenter.Z)
+		local spot, n = findSpot(6, 6, 15, anchor)
+		if spot and n == 0 then
+			nutcracker(parent, spot, faceYaw(spot, treeCenter))
+			reserve(spot.X, spot.Z, 4)
+		end
+	end
+end
+
+----------------------------------------------------------------------
+-- CHAPÉUS DE PAPAI NOEL (NPCs e jogadores)
+----------------------------------------------------------------------
+local function santaHat(head, owner)
+	local s = 1.15 * math.min(head.Size.X, head.Size.Z)
+	local top = head.CFrame * CFrame.new(0, head.Size.Y / 2, 0)
+	local m = Instance.new("Model")
+	m.Name = "XmasHat"
+	local pieces = {}
+
+	local function piece(shape, size, offset, color)
+		local p = Instance.new("Part")
+		p.Name = "HatPart"
+		p.Shape = shape
+		p.Size = size
+		p.Material = Enum.Material.Fabric
+		p.Color = color
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.Massless = true
+		p.Anchored = false
+		p.CastShadow = false
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		local cf = top * CFrame.new(offset)
+		if shape == Enum.PartType.Cylinder then
+			cf = cf * CFrame.Angles(0, 0, math.pi / 2)
+		end
+		p.CFrame = cf
+		p.Parent = m
+		table.insert(pieces, p)
+	end
+
+	piece(Enum.PartType.Cylinder, Vector3.new(0.32 * s, 1.3 * s, 1.3 * s), Vector3.new(0, 0.06 * s, 0), WHITE)
+	local diam = { 1.05, 0.82, 0.6, 0.38 }
+	for k = 1, 4 do
+		piece(
+			Enum.PartType.Cylinder,
+			Vector3.new(0.26 * s, diam[k] * s, diam[k] * s),
+			Vector3.new((k - 1) * 0.06 * s, (0.22 + 0.22 * (k - 1)) * s, 0),
+			RED
+		)
+	end
+	piece(Enum.PartType.Ball, Vector3.new(0.34 * s, 0.34 * s, 0.34 * s), Vector3.new(0.2 * s, 1.1 * s, 0), WHITE)
+
+	m.Parent = owner
+	for _, p in ipairs(pieces) do
+		local w = Instance.new("WeldConstraint")
+		w.Part0 = head
+		w.Part1 = p
+		w.Parent = p
+	end
+end
+
+local function buildNpcHats()
+	local npcs = lobby and lobby:FindFirstChild("NPCs")
+	if not npcs then
+		return
+	end
+	for _, npc in ipairs(npcs:GetChildren()) do
+		local old = npc:FindFirstChild("XmasHat")
+		if old then
+			old:Destroy()
+		end
+		if npc:IsA("Model") then
+			local head = npc:FindFirstChild("Head", true)
+			if head and head:IsA("BasePart") and head.Size.Y < 4 then
+				santaHat(head, npc)
+			end
+		end
+	end
+end
+
+local function buildPlayerHats()
+	if not IS_RUNTIME then
+		return
+	end
+	local function onCharacter(char)
+		local head = char:WaitForChild("Head", 10)
+		if head and head:IsA("BasePart") and not char:FindFirstChild("XmasHat") then
+			santaHat(head, char)
+		end
+	end
+	local function onPlayer(plr)
+		plr.CharacterAdded:Connect(onCharacter)
+		if plr.Character then
+			task.spawn(onCharacter, plr.Character)
+		end
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		onPlayer(plr)
+	end
+	Players.PlayerAdded:Connect(onPlayer)
+end
+
+----------------------------------------------------------------------
+-- MÚSICA (opcional)
+----------------------------------------------------------------------
+local function buildMusic()
+	if CONFIG.MusicId and CONFIG.MusicId ~= "" then
+		local snd = Instance.new("Sound")
+		snd.Name = "XmasMusic"
+		snd.SoundId = CONFIG.MusicId
+		snd.Looped = true
+		snd.Volume = CONFIG.MusicVolume
+		snd.Playing = true
+		snd.Parent = root
 	end
 end
 
@@ -833,8 +1287,6 @@ end
 ----------------------------------------------------------------------
 -- CONSTRUÇÃO
 ----------------------------------------------------------------------
-local report = {}
-
 -- Árvore: tenta tamanho cheio, depois menores, até achar espaço livre
 local treeFolder = sub("Tree")
 local treeCenter, treeScale
@@ -863,6 +1315,16 @@ local R = buildTree(treeFolder, treeCenter, treeScale)
 reserve(treeCenter.X, treeCenter.Z, R + 9)
 buildPresents(sub("Presents"), treeCenter, R)
 
+if CONFIG.Fireplace then
+	buildFireplace(sub("Fireplace"))
+end
+if CONFIG.GingerbreadHouse then
+	buildHouse(sub("Gingerbread"))
+end
+if CONFIG.Nutcrackers then
+	buildNutcrackers(sub("Nutcrackers"), treeCenter, R)
+end
+
 if CONFIG.Garlands then
 	buildGarlands(sub("Garlands"))
 end
@@ -873,7 +1335,7 @@ if CONFIG.CandyCanes then
 	buildCandyCanes(sub("CandyCanes"))
 end
 if CONFIG.Snowmen then
-	buildSnowmen(sub("Snowmen"))
+	buildSnowmen(sub("Snowmen"), treeCenter)
 end
 if CONFIG.Banner then
 	buildBanner(sub("Banner"))
@@ -901,6 +1363,14 @@ end
 if CONFIG.LightBlink then
 	startBlinking(root)
 end
+
+if CONFIG.NpcHats then
+	buildNpcHats()
+end
+if CONFIG.PlayerHats then
+	buildPlayerHats()
+end
+buildMusic()
 
 pcall(function()
 	game:GetService("ChangeHistoryService"):SetWaypoint("Christmas Lobby")
